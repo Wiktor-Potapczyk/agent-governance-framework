@@ -1,0 +1,14 @@
+{
+  "name": "agf",
+  "displayName": "AGF, undo for shell commands",
+  "version": "2026.12.0",
+  "description": "Undo for shell commands. AGF keeps what Claude's Bash commands delete or overwrite, and /agf undo brings it back.",
+  "author": { "name": "Wiktor Potapczyk" },
+  "homepage": "https://github.com/Wiktor-Potapczyk/agent-governance-framework",
+  "repository": "https://github.com/Wiktor-Potapczyk/agent-governance-framework",
+  "license": "Apache-2.0",
+  "keywords": ["undo", "backup", "safety", "bash", "git", "guard"],
+  "icon": "./.claude-plugin/icon.png",
+  "engines": { "claude-code": ">=2.1.355" },
+  "network": { "hosts": [] }
+}

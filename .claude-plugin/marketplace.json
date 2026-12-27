@@ -1,0 +1,12 @@
+{
+  "name": "agent-governance-framework",
+  "owner": { "name": "Wiktor Potapczyk" },
+  "description": "AGF keeps a copy before a shell command from Claude destroys a file that git cannot bring back, and /agf undo puts it back.",
+  "plugins": [
+    {
+      "name": "agf",
+      "source": "./",
+      "description": "Undo for shell commands. AGF keeps what Claude's Bash commands delete or overwrite, and /agf undo brings it back."
+    }
+  ]
+}
