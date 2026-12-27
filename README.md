@@ -137,7 +137,7 @@ Measured on 2026-12-25 on one Windows 11 laptop (12 logical processors, git 2.52
 
 - More than 1,700 automated tests. Most of them run commands in a real `bash` on scratch repositories, with a stand-in for Claude Code.
 - AI agents wrote these tests from the written rules, before the fixes. They were not the agent that built AGF.
-- As of 2026-12-26, the automated tests pass on Windows, Ubuntu and macOS. AGF was tried in real sessions only on Windows 11 with git 2.52, not yet on Linux or macOS.
+- As of 2026-12-27, the automated tests pass on Windows, Ubuntu and macOS. AGF was tried in real sessions only on Windows 11 with git 2.52, not yet on Linux or macOS.
 - To run them yourself, you need Node 22 or later, git and bash: `node --test tests/*.test.mjs`.
 
 ## When AGF itself breaks
@@ -153,7 +153,7 @@ Open an issue in this repository. Leave out passwords, keys and the exact steps 
 These are worth a report:
 
 - AGF approves or changes a command.
-- `/agf undo` writes a file anywhere but where the lost file was.
+- `/agf undo` writes a file anywhere but where the lost file was, or next to it.
 - AGF sends anything over the network.
 - A command that this page says AGF covers destroys something without a copy and without a question.
 
