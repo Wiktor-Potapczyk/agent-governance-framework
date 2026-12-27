@@ -333,11 +333,27 @@ export class Disk {
   #emptyStore() { return this.#once('empty store', () => emptyStore(this.host)) }
 }
 
-/** A repository without content. Seen from it, every file is untracked, so git lists them all. */
+/**
+ * A repository without content. Seen from it, every file is untracked, so git lists them all.
+ * Two sessions can make it at the same moment, so none of its files is ever there half written.
+ */
 export async function emptyStore(host) {
   const store = `${host.dataDir}/empty`
-  if (!await host.stat(`${store}/HEAD`)) await makeStore(host, store)
+  if (!await host.stat(`${store}/HEAD`)) await makeStore({ write: (file, text) => writeWhole(host, file, text) }, store)
   return store
+}
+
+/** Gives the file its name only when it is complete. */
+async function writeWhole(host, file, text) {
+  if (await host.stat(file)) return
+  const draft = `${file}.${Math.random().toString(36).slice(2, 10)}`
+  await host.write(draft, text)
+  try {
+    await host.rename(draft, file)
+  } catch (error) {
+    // Windows replaces no file that a program reads right now, and then somebody else has made it
+    if (!await host.stat(file)) throw error
+  }
 }
 
 /** The few files that make a folder a git repository. */

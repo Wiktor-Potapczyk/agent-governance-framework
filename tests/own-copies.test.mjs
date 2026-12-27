@@ -2,12 +2,14 @@
 // a folder that contains it, a folder in it, or single files in it. Other folders in the data folder count like any
 // others. The commands are only judged, never run, except in the stories at the end.
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { after, describe, test } from 'node:test'
 import { judge } from '../src/judge.js'
+import { createModHost } from '../src/host-mod.js'
 import { createNodeHost } from '../src/host-node.js'
-import { cleanup, fill, fwd, git, makeWorld, write } from './helpers.mjs'
+import { ROOT, cleanup, fill, fwd, git, makeWorld, write } from './helpers.mjs'
 import { answer, scene, text, there } from './story.mjs'
 
 after(cleanup)
@@ -214,5 +216,197 @@ describe('part 6: the home folder stays a case of `project`', () => {
       assert.equal(verdict.rule, 'project', JSON.stringify(verdict))
       assert.equal(verdict.rules[0], 'project', JSON.stringify(verdict))
     })
+  }
+})
+
+// Commands that are judged at the same moment, before AGF has listed a folder for the first time: the data folder
+// does not exist yet, or holds no copies, or holds copies and nothing else that judging makes. Each gets the answer
+// that it gets alone. The first judgment is stopped at one of its writes, with the file there and still empty, as a
+// file is while it is written, and the other commands are judged meanwhile. One round for each write that it makes,
+// each in a fresh world. Every judgment has a host of its own, as two sessions have.
+// Then the other way round: the first judgment is about to write when a second one, which has made ready all that it
+// needs, is about to run a program on the data folder; the write begins, and the program runs while the file is empty.
+
+/** What Claude Code gives a mod, as far as the host of the mod uses it, made of this machine's files and programs. */
+function fakeClaudeCode() {
+  const entry = (name, found) => ({ name, kind: found.isDirectory() ? 'dir' : found.isFile() ? 'file' : 'other', isLink: found.isSymbolicLink() })
+  return {
+    fs: {
+      async stat(file, { resolve = false } = {}) {
+        const found = await fs.promises.lstat(file)
+        const realPath = resolve ? await fs.promises.realpath(file) : undefined
+        return { ...entry(path.basename(file), found), size: found.size, mtimeMs: found.mtimeMs, ...(realPath && { realPath }) }
+      },
+      list: async (folder) => (await fs.promises.readdir(folder, { withFileTypes: true })).map((found) => entry(found.name, found)),
+      read: (file) => fs.promises.readFile(file, 'utf8'),
+      async write(file, content) {
+        await fs.promises.mkdir(path.dirname(file), { recursive: true })
+        await fs.promises.writeFile(file, content)
+      },
+      // one regular file, in one step, over a regular file at `to`; a link or a folder is not moved
+      async rename(from, to) {
+        if (!(await fs.promises.lstat(from)).isFile()) throw new Error(`EPERM: not a regular file, rename '${from}'`)
+        await fs.promises.mkdir(path.dirname(to), { recursive: true })
+        await fs.promises.rename(from, to)
+      },
+      // one file, link or empty folder; rejects when nothing is there
+      async remove(file) {
+        const found = await fs.promises.lstat(file)
+        await (found.isDirectory() ? fs.promises.rmdir(file) : fs.promises.unlink(file))
+      },
+    },
+    process: {
+      run: (argv, { cwd, env = {}, stdin = '', timeoutMs } = {}) => new Promise((done, fail) => {
+        const options = { cwd, env: { ...process.env, ...env }, timeout: timeoutMs, maxBuffer: 32e6, windowsHide: true }
+        const child = execFile(argv[0], argv.slice(1), options, (error, stdout, stderr) => {
+          if (error && typeof error.code !== 'number') fail(error)
+          else done({ exitCode: error?.code ?? 0, stdout, stderr, isStdoutTruncated: false })
+        })
+        child.stdin.on('error', () => {})
+        child.stdin.end(stdin)
+      }),
+    },
+  }
+}
+
+const HOSTS = {
+  'the host for Node': (w) => createNodeHost({ dataDir: `${fwd(w.home)}/${DATA}`, home: w.home, temp: [w.temp] }),
+  'the host of the mod': (w) => createModHost(fakeClaudeCode(), {
+    platform: process.platform,
+    dataDir: `${fwd(w.home)}/${DATA}`,
+    home: fwd(w.home),
+    temp: [fwd(w.temp)],
+    limits: { files: 5000, bytes: 200_000_000 },
+    variables: { HOME: fwd(w.home) },
+  }),
+}
+
+async function judged(w, host, command) {
+  const { times, ...verdict } = await judge({ tool: 'Bash', command, cwd: w.project, project: w.project }, host)
+  // each world has its own folders, and its files their own times
+  return JSON.stringify(verdict).replace(/together-[A-Za-z0-9]{6}/g, 'WORLD')
+}
+
+/** Resolves with the promise, or after `ms`. */
+function atMost(ms, promise) {
+  let timer
+  const late = new Promise((done) => { timer = setTimeout(done, ms, 'late') })
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer))
+}
+
+/** A repair may let the other judgments wait for the stopped one. After one wait in vain, the next ones are short:
+ *  a wait that is too short can only miss a fault. */
+function patience() {
+  let ms = 3000
+  return async (promise) => {
+    if (await atMost(ms, promise) === 'late') ms = 300
+  }
+}
+
+/** One round: the first command stops at its write number `stop`, the others are judged meanwhile. */
+async function round(w, hostOf, commands, stop, wait) {
+  const host = hostOf(w)
+  const write = host.write.bind(host)
+  let writes = 0
+  let others = null
+  let held = null
+  const start = () => (others ??= Promise.all(commands.slice(1).map((command) => judged(w, hostOf(w), command))))
+  host.write = async (file, content) => {
+    if (++writes !== stop) return write(file, content)
+    held = path.basename(file)
+    await write(file, '')
+    await wait(start())
+    await write(file, content)
+  }
+  const first = await judged(w, host, commands[0])
+  return { held, answers: [first, ...await start()] }
+}
+
+/** One round: the second command is about to run a program when the first one begins its write number `stop`. */
+async function lateWriteRound(w, hostOf, commands, stop, wait) {
+  const host = hostOf(w)
+  const other = hostOf(w)
+  const write = host.write.bind(host)
+  const run = other.run.bind(other)
+  const signal = () => { let fire; const fired = new Promise((done) => { fire = done }); return { fire, fired } }
+  const ready = signal()
+  const go = signal()
+  const ran = signal()
+  let stopped = false
+  other.run = async (argv, options) => {
+    if (stopped || !argv.some((arg) => arg.includes(other.dataDir))) return run(argv, options)
+    stopped = true
+    ready.fire()
+    await atMost(16000, go.fired)
+    try {
+      return await run(argv, options)
+    } finally {
+      ran.fire()
+    }
+  }
+  let writes = 0
+  let second = null
+  let held = null
+  const start = () => (second ??= judged(w, other, commands[1]))
+  host.write = async (file, content) => {
+    if (++writes !== stop) return write(file, content)
+    held = path.basename(file)
+    start()
+    await wait(Promise.race([ready.fired, second]))
+    await write(file, '')
+    go.fire()
+    await wait(Promise.race([ran.fired, second]))
+    await write(file, content)
+  }
+  const first = await judged(w, host, commands[0])
+  go.fire()
+  return { held, answers: [first, await start()] }
+}
+
+/** A home with a Claude folder, without the project of `makeWorld`, which these commands do not touch and which takes
+ *  seconds to make: a case needs a new world for each round. */
+function smallWorld(data) {
+  const dir = fs.mkdtempSync(path.join(ROOT, 'together-'))
+  const w = { dir, home: path.join(dir, 'home'), project: path.join(dir, 'project'), temp: path.join(dir, 'temp') }
+  for (const folder of [w.home, w.project, w.temp]) fs.mkdirSync(folder)
+  for (const rel of ['.claude/settings.json', '.claude/projects/one/notes.md', '.claude/plugins/data/other/state.json',
+    `${DATA}-old/state.json`, '.claude-backup/settings.json', ...data]) write(w.home, rel, `${rel}\n`)
+  return w
+}
+
+const SCRATCH_OF_CHECK = `${DATA}/agf-check-abc/notes.txt`
+const NEIGHBOURS = ['rm -rf ~/.claude/plugins/data/other', 'rm -rf ~/.claude-backup']
+const WITH_DATA = ['rm -rf ~/.claude/projects', `rm -rf ~/${DATA}/agf-check-abc`, ...NEIGHBOURS]
+
+describe('part 6: commands judged at the same moment get the answers that they get alone', { concurrency: 3 }, () => {
+  for (const [state, make, commands] of [
+    ['the data folder does not exist yet', () => smallWorld([]),
+      ['rm -rf ~/.claude/projects', 'rm -rf ~/.claude/projects', ...NEIGHBOURS]],
+    ['the data folder holds no copies yet', () => smallWorld([SCRATCH_OF_CHECK]), WITH_DATA],
+    ['the data folder holds copies, and no folder has been listed yet',
+      () => smallWorld([SCRATCH_OF_CHECK, `${DATA}/copies/set1/kept.json`]), WITH_DATA],
+  ]) {
+    for (const [name, hostOf] of Object.entries(HOSTS)) {
+      test(`${state}, ${name}`, { timeout: 180000 }, async () => {
+        const alone = []
+        for (const command of commands) {
+          const w = await make()
+          alone.push(await judged(w, hostOf(w), command))
+          assert.equal(JSON.parse(alone.at(-1)).answer, 'keep', `premise, alone: ${command}\n${alone.at(-1)}`)
+        }
+        const wrong = []
+        const wait = patience()
+        for (const [when, play] of [['while', round], ['a program runs while', lateWriteRound]]) {
+          for (let stop = 1; stop <= 12; stop++) {
+            const { held, answers } = await play(await make(), hostOf, commands, stop, wait)
+            answers.forEach((answer, at) => {
+              if (answer !== alone[at]) wrong.push(`${when} ${held ?? 'no file'} is written (write ${stop}): ${commands[at]}\n    ${answer}`)
+            })
+            if (held === null) break // the first judgment makes fewer writes
+          }
+        }
+        assert.equal(wrong.length, 0, `not the answer that the command gets alone:\n  ${wrong.join('\n  ')}`)
+      })
+    }
   }
 })

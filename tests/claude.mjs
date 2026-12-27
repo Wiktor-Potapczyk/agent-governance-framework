@@ -21,7 +21,7 @@ const CALLS = {
   session: ['cwd', 'root', 'id', 'surfaces', 'version'],
   env: ['get', 'set'],
   process: ['run', 'hookEnv'],
-  fs: ['read', 'write', 'stat', 'list', 'exists', 'remove'],
+  fs: ['read', 'write', 'stat', 'list', 'exists', 'remove', 'rename'],
   clock: ['now'],
   command: ['register'],
   tool: ['check', 'call'],
@@ -118,6 +118,19 @@ function fileSystem(abs) {
         else await fs.promises.unlink(full)
       } catch (err) {
         throw fsError('remove', p, err)
+      }
+    },
+    // one regular file, in one step, over a regular file at `to`; a link or a folder is neither moved nor replaced
+    async rename(from, to) {
+      try {
+        const [source, target] = [abs(from), abs(to)]
+        if (!(await fs.promises.lstat(source)).isFile()) throw new Error('only a regular file is moved')
+        const there = fs.lstatSync(target, { throwIfNoEntry: false })
+        if (there && !there.isFile()) throw new Error('a link or a folder stands there')
+        await fs.promises.mkdir(path.dirname(target), { recursive: true })
+        await fs.promises.rename(source, target)
+      } catch (err) {
+        throw fsError('rename', `${from}, ${to}`, err)
       }
     },
   }

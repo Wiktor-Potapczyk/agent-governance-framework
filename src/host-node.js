@@ -54,6 +54,9 @@ export function createNodeHost({ dataDir, home, temp = [], env = {}, limits = {}
       await fs.writeFile(file, text)
     },
 
+    /** Moves a file in one step. */
+    rename: (from, to) => fs.rename(from, to),
+
     remove: file => fs.rm(file, { recursive: true, force: true }),
 
     /** Runs a program without a shell. Rejects only when it cannot start or takes too long. */

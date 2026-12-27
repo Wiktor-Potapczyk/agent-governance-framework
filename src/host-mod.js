@@ -71,6 +71,7 @@ export function createModHost($, places) {
 
     read: file => $.fs.read(file),
     write: (file, text) => $.fs.write(file, text),
+    rename: (from, to) => $.fs.rename(from, to),
 
     /** One git process deletes a whole folder faster than one call for each file. */
     async remove(folder) {
