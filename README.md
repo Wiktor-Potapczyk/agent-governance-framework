@@ -107,7 +107,7 @@ It makes no copy of folders that tools usually build again. These are `node_modu
 ## What it does not do
 
 - **No PowerShell yet.** AGF watches the Bash and Monitor tools. On Windows, Claude Code can also use PowerShell for its commands.
-- **No view inside programs.** It does not see what a program deletes by itself: `python clean.py`, `python -c "..."`, `make clean`, `npm run clean`, `tar -x`, `unzip -o`, a script file, a database command.
+- **No view inside programs.** It does not see what a program deletes by itself: `python clean.py`, `python -c "..."`, `make clean`, `npm run clean`, `tar -x`, `tar --remove-files`, `rsync --remove-source-files`, `unzip -o`, a script file, a database command. So such a program can also delete AGF's own copies.
 - **No second look.** The copy is taken before the command starts. What the same command writes first and then deletes is lost.
 - **Not every git command.** Your own git shortcuts (aliases), `GIT_DIR=...` and `git --git-dir=...` get past it.
 - **No other machines.** It does not reach into `ssh`, `docker exec`, `kubectl` or `wsl`.
@@ -145,6 +145,19 @@ Measured on 2026-12-25 on one Windows 11 laptop (12 logical processors, git 2.52
 When AGF cannot look at a command, the command does not run, and the text says why.
 
 When AGF does not load, a small shell script refuses the most dangerous commands, such as `rm`, `git reset --hard` and `git clean`.
+
+## Report a problem
+
+Open an issue in this repository. Leave out passwords, keys and the exact steps of an attack. Write that you have more to tell, and we agree on a private way to send it.
+
+These are worth a report:
+
+- AGF approves or changes a command.
+- `/agf undo` writes a file anywhere but where the lost file was.
+- AGF sends anything over the network.
+- A command that this page says AGF covers destroys something without a copy and without a question.
+
+Name your system, the version of Claude Code (`claude --version`) and the version of AGF (`claude plugin list`). Only the latest release gets repairs.
 
 ## Requirements
 
